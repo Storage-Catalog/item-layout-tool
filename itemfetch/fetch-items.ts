@@ -27,6 +27,7 @@ import {
 import { loadClientJar, loadJavaSources, requestedGameVersion } from "./src/source-loader";
 import type { BlockLootBehavior, ParsedFood, ParsedItem, VanillaBlockLootEntry } from "./src/types";
 import { pathExists, runExec } from "./src/utils";
+import { dataVersionForGameVersion } from "../app/planner/lib/dataVersions";
 
 type ItemIndex = Record<string, Record<string, unknown>>;
 
@@ -2759,6 +2760,31 @@ async function legacyMain(gameVersion: string): Promise<void> {
   console.log(`Filtered out ${skippedCount} items that no current catalog lists`);
 }
 
+// Schematic export targets a release by its data version (app/planner/lib/dataVersions.ts): say when that table
+// does not know the release being fetched, or disagrees with the client jar's own `version.json`.
+async function checkDataVersion(gameVersion: string, jarPath: string): Promise<void> {
+  let jarDataVersion: number | null = null;
+  try {
+    const versionJson = JSON.parse(await runExec("unzip", ["-p", jarPath, "version.json"])) as {
+      world_version?: unknown;
+    };
+    jarDataVersion = typeof versionJson.world_version === "number" ? versionJson.world_version : null;
+  } catch {
+    // Older jars carry no version.json; there is nothing to check against.
+  }
+  const known = dataVersionForGameVersion(gameVersion);
+  if (known === null) {
+    console.warn(
+      `WARNING: ${gameVersion} is not in app/planner/lib/dataVersions.ts, so schematic export cannot target it.` +
+        (jarDataVersion !== null ? ` Add "${gameVersion}": ${jarDataVersion}.` : ""),
+    );
+  } else if (jarDataVersion !== null && jarDataVersion !== known) {
+    console.warn(
+      `WARNING: app/planner/lib/dataVersions.ts gives ${gameVersion} data version ${known}, but its jar says ${jarDataVersion}.`,
+    );
+  }
+}
+
 async function main(): Promise<void> {
   const requested = requestedGameVersion();
   if (requested && compareGameVersions(requested, OLDEST_ITEM_DEFINITIONS_VERSION) < 0) {
@@ -2889,6 +2915,9 @@ async function main(): Promise<void> {
   const gameVersion = minecraftVersion?.replace(/_unobfuscated$/, "") ?? null;
   if (!gameVersion) {
     throw new Error("Could not determine the game version of the fetched sources.");
+  }
+  if (jarPath) {
+    await checkDataVersion(gameVersion, jarPath);
   }
   await mkdir(path.dirname(catalogPathForVersion(gameVersion)), { recursive: true });
   await mkdir(TEXTURE_ROOT, { recursive: true });

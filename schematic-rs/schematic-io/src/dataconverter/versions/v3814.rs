@@ -1,0 +1,113 @@
+//! V3814 (24w05b + 3) — content and player conversions of `V3814.java`.
+//!
+//! The "old attributes" rename `minecraft:horse.jump_strength` ->
+//! `minecraft:generic.jump_strength`, applied via
+//! `ConverterAbstractOldAttributesRename` (V3814.java:14-18).
+//!
+//! That helper renames the `Name` field of each entry in an entity's
+//! `Attributes` list and the `AttributeName` field of each entry in an item's
+//! `tag.AttributeModifiers` list. PLAYER shares the entity conversion.
+//! The lookup is exact — no namespace correction.
+//!
+//! VERSION = MCVersions.V24W05B (3811) + 3 = 3814.
+
+use crate::nbt::NbtMap;
+
+use super::super::registry::RegistryBuilder;
+use super::super::types::{MapExt, ObjectType, ValueExt};
+
+const VERSION: i32 = 3814;
+
+/// `(old, new)` attribute renames (V3814.java:14-16).
+const ATTRIBUTE_RENAMES: &[(&str, &str)] = &[(
+    "minecraft:horse.jump_strength",
+    "minecraft:generic.jump_strength",
+)];
+
+fn rename(name: &str) -> Option<&'static str> {
+    ATTRIBUTE_RENAMES
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map(|(_, new)| *new)
+}
+
+/// Inverse lookup: map the new name back to the old name. The forward rename is
+/// one-to-one, so this is exact (lossless).
+fn rename_inverse(name: &str) -> Option<&'static str> {
+    ATTRIBUTE_RENAMES
+        .iter()
+        .find(|(_, new)| *new == name)
+        .map(|(old, _)| *old)
+}
+
+/// Inverse of `rename_list_field`: rename `data[list][].key` new -> old.
+fn rename_list_field_inverse(data: &mut NbtMap, list: &str, key: &str) {
+    if let Some(list) = data.get_list_of_mut(list, ObjectType::Map) {
+        for el in list.iter_mut() {
+            if let Some(map) = el.as_compound_mut() {
+                if let Some(value) = map.get_java_string(key).and_then(nbt::JavaString::as_str) {
+                    if let Some(old) = rename_inverse(value) {
+                        map.set_string(key, old);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `RenameHelper.renameString(map, key, renamer)` over every map in `getList(list, MAP)`
+/// (`ConverterAbstractOldAttributesRename`).
+fn rename_list_field(data: &mut NbtMap, list: &str, key: &str) {
+    if let Some(list) = data.get_list_of_mut(list, ObjectType::Map) {
+        for el in list.iter_mut() {
+            if let Some(map) = el.as_compound_mut() {
+                if let Some(value) = map.get_java_string(key).and_then(nbt::JavaString::as_str) {
+                    if let Some(new) = rename(value) {
+                        map.set_string(key, new);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn register(reg: &mut RegistryBuilder) {
+    // The same schema applies to ENTITY and PLAYER.
+    for ty in [&mut reg.entity, &mut reg.player] {
+        // ENTITY and PLAYER: Attributes[].Name.
+        ty.add_structure_converter(
+            VERSION,
+            0,
+            Box::new(|data: &mut NbtMap, _from, _to| rename_list_field(data, "Attributes", "Name")),
+        );
+        // REVERSE: rename Attributes[].Name new -> old (one-to-one, lossless).
+        ty.add_reverse_converter(
+            VERSION,
+            0,
+            Box::new(|data: &mut NbtMap, _from, _to| {
+                rename_list_field_inverse(data, "Attributes", "Name")
+            }),
+        );
+    }
+
+    // ITEM_STACK: tag.AttributeModifiers[].AttributeName (d0992c4 helper fix).
+    reg.item_stack.add_structure_converter(
+        VERSION,
+        0,
+        Box::new(|data: &mut NbtMap, _from, _to| {
+            if let Some(tag) = data.get_map_mut("tag") {
+                rename_list_field(tag, "AttributeModifiers", "AttributeName");
+            }
+        }),
+    );
+    // REVERSE: rename tag.AttributeModifiers[].AttributeName new -> old (lossless).
+    reg.item_stack.add_reverse_converter(
+        VERSION,
+        0,
+        Box::new(|data: &mut NbtMap, _from, _to| {
+            if let Some(tag) = data.get_map_mut("tag") {
+                rename_list_field_inverse(tag, "AttributeModifiers", "AttributeName");
+            }
+        }),
+    );
+}

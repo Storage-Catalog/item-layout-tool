@@ -1,4 +1,9 @@
-import { withBasePath } from "../base-path";
+import {
+  exportSchematic,
+  type ConversionLoss,
+  type SchematicBlock,
+  type SchematicEntity,
+} from "./schematicCodec";
 import type {
   CatalogItem,
   FilterExportHallSettings,
@@ -80,37 +85,8 @@ export type LayoutExportOptions = {
 type LayoutLitematicExportResult = {
   bytes: Uint8Array;
   option: LayoutExportOption;
-};
-
-type NucleationSchematicWrapper = {
-  setName?: (name: string) => void;
-  setAuthor?: (author: string) => void;
-  setDescription?: (description: string) => void;
-  setCreated?: (created: number) => void;
-  setModified?: (modified: number) => void;
-  set_block?: (x: number, y: number, z: number, blockName: string) => void;
-  set_block_from_string?: (x: number, y: number, z: number, blockState: string) => void;
-  addContainerItem?: (
-    blockId: string,
-    x: number,
-    y: number,
-    z: number,
-    itemId: string,
-    slot: number,
-    count: number,
-  ) => void;
-  addItemFrameEntity?: (
-    itemId: string,
-    supportX: number,
-    supportY: number,
-    supportZ: number,
-    facing: number,
-    itemRotation: number,
-    fixed: boolean,
-  ) => void;
-  addEntity?: (id: string, x: number, y: number, z: number, nbt: unknown) => void;
-  addBlockEntity?: (id: string, x: number, y: number, z: number, nbt: unknown) => void;
-  to_litematic?: () => Uint8Array | number[];
+  /** What converting down to an older Minecraft version lost or approximated (empty when nothing was). */
+  losses: ConversionLoss[];
 };
 
 type ContainerItem = {
@@ -133,15 +109,14 @@ type MisDummyCandidate = {
   kind: "empty" | "assigned";
 };
 
-type NucleationModule = {
-  default: () => Promise<unknown>;
-  SchematicWrapper: new () => NucleationSchematicWrapper;
-};
-
-let nucleationModulePromise: Promise<NucleationModule> | null = null;
-
+/**
+ * Export the layout as a `.litematic`, converted to `targetDataVersion` (a Minecraft release's data version, see
+ * `dataVersions.ts`). The content is written in the newest version the schematic library knows and converted down
+ * from there, so the export opens in the chosen release with that release's ids and NBT.
+ */
 export async function exportLayoutAsLitematic(
   input: LayoutLitematicExportInput,
+  targetDataVersion: number,
 ): Promise<LayoutLitematicExportResult> {
   const options = resolveLayoutExportOptions(input.options);
   const option = resolveExportOption(options.mode);
@@ -155,68 +130,28 @@ export async function exportLayoutAsLitematic(
     throw new Error("No assigned items found to export.");
   }
 
-  const nucleationModule = await loadNucleationModule();
-  if (typeof nucleationModule.SchematicWrapper !== "function") {
-    throw new Error("Nucleation module loaded, but SchematicWrapper is unavailable.");
-  }
+  const schematic = new SchematicBuilder();
 
-  const schematic = new nucleationModule.SchematicWrapper();
-  applyMetadata(schematic, input.layoutName, option);
-
-  // set 0 0
-  setBlockState(schematic, 0, 0, 0, "minecraft:diamond_block");
-  setBlockState(schematic, 0, 1, 0, "minecraft:torch");
+  // The layout's origin marker.
+  schematic.setBlock(0, 0, 0, "minecraft:diamond_block");
+  schematic.setBlock(0, 1, 0, "minecraft:torch");
 
   writeExportCells(schematic, cells);
 
-  const rawBytes = schematic.to_litematic?.();
-  if (!rawBytes) {
-    throw new Error("Nucleation SchematicWrapper is missing to_litematic().");
-  }
-
-  return {
-    bytes: rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes),
-    option,
-  };
-}
-
-async function loadNucleationModule(): Promise<NucleationModule> {
-  if (!nucleationModulePromise) {
-    nucleationModulePromise = loadNucleationModuleInternal().catch((error) => {
-      nucleationModulePromise = null;
-      throw error;
-    });
-  }
-  return nucleationModulePromise;
-}
-
-async function loadNucleationModuleInternal(): Promise<NucleationModule> {
-  if (typeof window === "undefined") {
-    throw new Error("Litematic export is only available in the browser.");
-  }
-
-  const candidatePaths = [
-    withBasePath("/nucleation/pkg/nucleation.js"),
-    "/nucleation/pkg/nucleation.js",
-  ];
-
-  let lastError: unknown = null;
-
-  for (const candidatePath of candidatePaths) {
-    const moduleUrl = new URL(candidatePath, window.location.origin).toString();
-    try {
-      const loadedModule = (await import(/* webpackIgnore: true */ moduleUrl)) as NucleationModule;
-      await loadedModule.default();
-      return loadedModule;
-    } catch (error) {
-      lastError = error;
-    }
-  }
-
-  const detail = lastError instanceof Error ? lastError.message : String(lastError ?? "unknown");
-  throw new Error(
-    `Could not load Nucleation WASM module (${detail}). Build Nucleation and copy the generated pkg directory to public/nucleation/pkg.`,
+  const layoutName = input.layoutName.trim().length > 0 ? input.layoutName.trim() : "Untitled Layout";
+  const { bytes, losses } = await exportSchematic(
+    {
+      name: layoutName,
+      author: "Storage Catalog",
+      description: option.description,
+      blocks: schematic.blocks(),
+      entities: schematic.entities,
+    },
+    "litematic",
+    targetDataVersion,
   );
+
+  return { bytes, option, losses };
 }
 
 function resolveExportOption(mode: LayoutExportMode): LayoutExportOption {
@@ -412,32 +347,68 @@ function fillMisContainerDummyItems(
   return Array.from(itemsBySlot.values()).sort((a, b) => a.slot - b.slot);
 }
 
-function applyMetadata(
-  schematic: NucleationSchematicWrapper,
-  layoutName: string,
-  option: LayoutExportOption,
-): void {
-  const now = Date.now();
-  const resolvedName = layoutName.trim().length > 0 ? layoutName.trim() : "Untitled Layout";
-  schematic.setName?.(resolvedName);
-  schematic.setAuthor?.("Storage Catalog");
-  schematic.setDescription?.(option.description);
-  schematic.setCreated?.(now);
-  schematic.setModified?.(now);
+/**
+ * The schematic's content as the newest Minecraft version saves it (the schematic library converts it down to the
+ * export's version): block states, container block entities as SNBT, item frames as entity records.
+ */
+class SchematicBuilder {
+  private readonly blocksByPosition = new Map<string, SchematicBlock>();
+  readonly entities: SchematicEntity[] = [];
+
+  /** Place `blockState` (`minecraft:chest[facing=south,type=single]`), replacing whatever was at the position. */
+  setBlock(x: number, y: number, z: number, blockState: string, blockEntitySnbt?: string): void {
+    const { name, properties } = parseBlockState(blockState);
+    const block: SchematicBlock = { x, y, z, name, properties };
+    if (blockEntitySnbt !== undefined) {
+      block.blockEntitySnbt = blockEntitySnbt;
+    }
+    this.blocksByPosition.set(`${x},${y},${z}`, block);
+  }
+
+  /** A container block holding `items` (`Items: [{Slot, id, count}]`). */
+  setContainer(x: number, y: number, z: number, blockState: string, items: ContainerItem[]): void {
+    const stacks = items
+      .map((item) => `{Slot:${item.slot}b,id:${snbtString(toMinecraftId(item.id))},count:${item.count}}`)
+      .join(",");
+    this.setBlock(x, y, z, blockState, `{Items:[${stacks}]}`);
+  }
+
+  /**
+   * A fixed item frame holding `itemId`, lying on top of the block at (x, y - 1, z). Its record is the game's
+   * (`ItemFrame.addAdditionalSaveData`): the frame's block in `block_pos`, `Facing` as the direction's 3D id (1 =
+   * up), and the entity sitting 0.46875 back from the block's center toward the block it hangs on.
+   */
+  addItemFrame(x: number, y: number, z: number, itemId: string): void {
+    const tagged = {
+      Facing: { Byte: 1 },
+      Item: { Compound: { id: { String: toMinecraftId(itemId) }, count: { Int: 1 } } },
+      ItemRotation: { Byte: 0 },
+      ItemDropChance: { Float: 1 },
+      Invisible: { Byte: 0 },
+      Fixed: { Byte: 1 },
+      block_pos: { IntArray: [x, y, z] },
+      Rotation: { List: [{ Float: 0 }, { Float: -90 }] },
+    };
+    this.entities.push({
+      type: "minecraft:item_frame",
+      position: [x + 0.5, y + 0.5 - 0.46875, z + 0.5],
+      nbtJson: JSON.stringify(tagged),
+    });
+  }
+
+  blocks(): SchematicBlock[] {
+    return Array.from(this.blocksByPosition.values());
+  }
 }
 
-function writeExportCells(
-  schematic: NucleationSchematicWrapper,
-  cells: ExportCell[],
-): void {
+function writeExportCells(schematic: SchematicBuilder, cells: ExportCell[]): void {
   for (const cell of cells) {
     if (cell.type === "container") {
-      addContainerBlockWithItems(
-        schematic,
-        cell.blockState,
+      schematic.setContainer(
         cell.x,
         0,
         cell.z,
+        cell.blockState,
         cell.items.map((item) => ({
           id: item.itemId,
           slot: item.slot,
@@ -447,83 +418,41 @@ function writeExportCells(
       continue;
     }
     if (cell.type === "item_frame") {
-      placeItemFrameSlot(schematic, cell.x, 0, cell.z, cell.itemId);
+      schematic.setBlock(cell.x, 0, cell.z, "minecraft:light_gray_stained_glass");
+      schematic.addItemFrame(cell.x, 1, cell.z, cell.itemId);
       continue;
     }
     if (cell.type === "block") {
-      setBlockState(schematic, cell.x, 0, cell.z, cell.blockState);
+      schematic.setBlock(cell.x, 0, cell.z, cell.blockState);
     }
   }
 }
 
-function placeItemFrameSlot(
-  schematic: NucleationSchematicWrapper,
-  x: number,
-  y: number,
-  z: number,
-  itemId: string,
-): void {
-  if (!schematic.addItemFrameEntity) {
-    throw new Error("Nucleation module is missing addItemFrameEntity(). Rebuild your WASM package.");
+/** `minecraft:chest[facing=south,type=single]` → its name and properties. */
+function parseBlockState(blockState: string): { name: string; properties: Record<string, string> } {
+  const trimmed = blockState.trim();
+  const open = trimmed.indexOf("[");
+  if (open < 0) {
+    return { name: toMinecraftId(trimmed), properties: {} };
   }
-  setBlockState(schematic, x, y, z, "minecraft:light_gray_stained_glass");
-  schematic.addItemFrameEntity(toMinecraftId(itemId), x, y + 1, z, 1, 0, true);
+  const close = trimmed.lastIndexOf("]");
+  const properties: Record<string, string> = {};
+  for (const pair of trimmed.slice(open + 1, close > open ? close : undefined).split(",")) {
+    const equals = pair.indexOf("=");
+    if (equals > 0) {
+      properties[pair.slice(0, equals).trim()] = pair.slice(equals + 1).trim();
+    }
+  }
+  return { name: toMinecraftId(trimmed.slice(0, open).trim()), properties };
 }
 
-function setBlockState(
-  schematic: NucleationSchematicWrapper,
-  x: number,
-  y: number,
-  z: number,
-  blockState: string,
-): void {
-  if (typeof schematic.set_block_from_string === "function") {
-    schematic.set_block_from_string(x, y, z, blockState);
-    return;
-  }
-  if (typeof schematic.set_block === "function") {
-    schematic.set_block(x, y, z, blockState);
-    return;
-  }
-  throw new Error("Nucleation SchematicWrapper is missing block placement APIs.");
-}
-
-function addContainerBlockWithItems(
-  schematic: NucleationSchematicWrapper,
-  blockState: string,
-  x: number,
-  y: number,
-  z: number,
-  items: ContainerItem[],
-): void {
-  setBlockState(schematic, x, y, z, blockState);
-
-  if (typeof schematic.addBlockEntity !== "function") {
-    throw new Error("Nucleation module is missing addBlockEntity(). Rebuild your WASM package.");
-  }
-
-  schematic.addBlockEntity(blockStateToBlockId(blockState), x, y, z, {
-    Items: items.map((item) => ({
-      id: toMinecraftId(item.id),
-      Count: item.count,
-      Slot: item.slot,
-    })),
-  });
+/** A quoted SNBT string. */
+function snbtString(value: string): string {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 function toMinecraftId(itemId: string): string {
   return itemId.includes(":") ? itemId : `minecraft:${itemId}`;
-}
-
-function blockStateToBlockId(blockState: string): string {
-  const trimmed = blockState.trim();
-  const stateStart = trimmed.indexOf("[");
-  const nbtStart = trimmed.indexOf("{");
-  const end = [stateStart, nbtStart]
-    .filter((value) => value >= 0)
-    .reduce((min, value) => Math.min(min, value), trimmed.length);
-  const baseId = trimmed.slice(0, end).trim();
-  return toMinecraftId(baseId);
 }
 
 export type ExportCellBase = {

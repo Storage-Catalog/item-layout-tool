@@ -9,7 +9,7 @@
     "lint": "eslint",
     "fetch:items": "tsx itemfetch/fetch-items.ts",
     "fetch:items:all": "tsx itemfetch/fetch-all.ts",
-    "build:nucleation": "cd nucleation && ./build-wasm.sh && mkdir -p ../public/nucleation && rm -rf ../public/nucleation/pkg && cp -R pkg ../public/nucleation/pkg"
+    "build:schematic": "node schematic-rs/build-wasm.mjs"
   },
   "dependencies": {
     "@next/third-parties": "^16.1.6",

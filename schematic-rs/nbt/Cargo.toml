@@ -1,0 +1,7 @@
+[package]
+name = "nbt"
+version = "0.1.0"
+edition = "2024"
+description = "Shared ordered Minecraft NBT and binary, SNBT and entity JSON codecs"
+
+[dependencies]

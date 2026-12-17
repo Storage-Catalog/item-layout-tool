@@ -34,6 +34,8 @@ import {
   type LayoutExportMode,
 } from "./lib/layoutExport";
 import { exportLayoutAsCsv } from "./lib/layoutCsvExport";
+import { dataVersionForGameVersion } from "./lib/dataVersions";
+import type { ConversionLoss } from "./lib/schematicCodec";
 import type {
   FillDirection,
   FilterExportHallSettings,
@@ -137,6 +139,20 @@ function isSupportedFilterExportChoice(value: FilterExportType): value is Filter
   return value === "ssi_ss2" || value === "ss3" || value === "box_sorters";
 }
 
+/** What converting the export down to an older version could not carry over, for the user. */
+function describeConversionLosses(gameVersion: string, losses: ConversionLoss[]): string {
+  const details = Array.from(new Set(losses.map((loss) => loss.detail)));
+  const shown = details.slice(0, 8).map((detail) => `• ${detail}`);
+  if (details.length > shown.length) {
+    shown.push(`…and ${details.length - shown.length} more.`);
+  }
+  return [
+    `Exported for Minecraft ${gameVersion}, but ${losses.length} thing${losses.length === 1 ? "" : "s"} could not be converted exactly:`,
+    "",
+    ...shown,
+  ].join("\n");
+}
+
 export function PlannerApp() {
   const {
     catalogItems,
@@ -223,6 +239,20 @@ export function PlannerApp() {
   const [isAutosaveRestoreResolved, setIsAutosaveRestoreResolved] = useState(false);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
   const [isExportingLayout, setIsExportingLayout] = useState(false);
+  // The Minecraft version schematics are exported for: the catalog's version until the user picks another one for
+  // that catalog version (picking a different catalog version resets it).
+  const [exportVersionChoice, setExportVersionChoice] = useState<{
+    catalogVersion: string | null;
+    gameVersion: string;
+  } | null>(null);
+  const exportGameVersion =
+    exportVersionChoice && exportVersionChoice.catalogVersion === selectedGameVersion
+      ? exportVersionChoice.gameVersion
+      : selectedGameVersion;
+  const exportableGameVersions = useMemo(
+    () => availableGameVersions.filter((gameVersion) => dataVersionForGameVersion(gameVersion) !== null),
+    [availableGameVersions],
+  );
   const [isFilterExportDialogOpen, setIsFilterExportDialogOpen] = useState(false);
   const [isInvalidMisExportDialogOpen, setIsInvalidMisExportDialogOpen] = useState(false);
   const [filterExportConfig, setFilterExportConfig] = useState(createDefaultFilterExportConfig);
@@ -738,20 +768,30 @@ export function PlannerApp() {
       return;
     }
 
+    const targetGameVersion = exportGameVersion;
+    const targetDataVersion = targetGameVersion ? dataVersionForGameVersion(targetGameVersion) : null;
+    if (!targetGameVersion || targetDataVersion === null) {
+      window.alert(`Schematic export does not support Minecraft ${targetGameVersion ?? "(none selected)"}.`);
+      return;
+    }
+
     try {
       setIsExportingLayout(true);
-      const exported = await exportLayoutAsLitematic({
-        layoutName: labelNames.layoutName,
-        hallConfigs,
-        slotAssignments: activeSlotAssignments,
-        itemById,
-        options: {
-          mode,
-          viewMode: layoutViewMode,
-          filterDefaults: filterSettings?.defaults,
-          hallFilterSettings: filterSettings?.halls,
+      const exported = await exportLayoutAsLitematic(
+        {
+          layoutName: labelNames.layoutName,
+          hallConfigs,
+          slotAssignments: activeSlotAssignments,
+          itemById,
+          options: {
+            mode,
+            viewMode: layoutViewMode,
+            filterDefaults: filterSettings?.defaults,
+            hallFilterSettings: filterSettings?.halls,
+          },
         },
-      });
+        targetDataVersion,
+      );
 
       const now = new Date().toISOString().replace(/[:]/g, "-");
       const resolvedLayoutName =
@@ -769,9 +809,12 @@ export function PlannerApp() {
       const downloadUrl = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = downloadUrl;
-      anchor.download = `${layoutFileName}-${viewFileName}-${exportTypeFileName}-${now}.litematic`;
+      anchor.download = `${layoutFileName}-${viewFileName}-${exportTypeFileName}-${toFilenameSegment(targetGameVersion)}-${now}.litematic`;
       anchor.click();
       URL.revokeObjectURL(downloadUrl);
+      if (exported.losses.length > 0) {
+        window.alert(describeConversionLosses(targetGameVersion, exported.losses));
+      }
       if (mode === FILTER_EXPORT_MODE) {
         setIsFilterExportDialogOpen(false);
       }
@@ -1020,6 +1063,28 @@ export function PlannerApp() {
             </button>
             {isExportMenuOpen ? (
               <div className="absolute left-0 top-[calc(100%+0.35rem)] z-20 min-w-64 rounded-[0.45rem] border border-[rgba(114,88,46,0.3)] bg-[rgba(255,250,242,0.98)] p-1 shadow-[0_10px_22px_rgba(64,48,24,0.18)] dark:border-[rgba(111,135,165,0.5)] dark:bg-[rgba(21,31,45,0.98)] dark:shadow-[0_14px_28px_rgba(4,8,16,0.48)]">
+                {exportGameVersion && exportableGameVersions.length > 0 ? (
+                  <label className="flex items-center justify-between gap-2 border-b border-b-[rgba(134,106,67,0.22)] px-2 pb-1.5 pt-1 text-[0.72rem] font-semibold text-[#6d5a3f] dark:border-b-[rgba(113,138,173,0.32)] dark:text-[#9fb2ce]">
+                    Litematic Minecraft version
+                    <select
+                      className="cursor-pointer rounded-[0.3rem] border border-[rgba(121,96,62,0.35)] bg-[rgba(255,250,239,0.95)] px-[0.2rem] py-[0.05rem] text-[0.72rem] font-semibold text-[#3b2f22] dark:border-[rgba(112,136,167,0.5)] dark:bg-[rgba(19,31,47,0.92)] dark:text-[#d4e2f5]"
+                      value={exportGameVersion}
+                      onChange={(event) =>
+                        setExportVersionChoice({
+                          catalogVersion: selectedGameVersion,
+                          gameVersion: event.target.value,
+                        })
+                      }
+                      title="Minecraft version the litematic is converted to; defaults to the Item Library's version"
+                    >
+                      {exportableGameVersions.map((gameVersion) => (
+                        <option key={gameVersion} value={gameVersion}>
+                          {gameVersion}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
                 <button
                   type="button"
                   className="block w-full rounded-[0.35rem] px-2 py-1.5 text-left text-[0.78rem] leading-tight text-[#3b2f22] hover:bg-[rgba(210,184,142,0.2)] dark:text-[#d6e3f5] dark:hover:bg-[rgba(92,124,173,0.28)]"

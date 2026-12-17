@@ -46,4 +46,4 @@ itemfetch/.cache/
 Blocks.java
 Items.java
 items.csv
-/nucleation/
+/schematic-rs/target/

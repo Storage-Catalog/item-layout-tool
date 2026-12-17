@@ -1,0 +1,16 @@
+# The schematic library (`nbt`, `schematic-io`), copied from the simulator's workspace, and the small WASM module
+# the planner loads for schematic export (`schematic-wasm`). Build it with `npm run build:schematic`.
+[workspace]
+resolver = "2"
+members = ["nbt", "schematic-io", "schematic-wasm"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = true
+
+[profile.dev]
+opt-level = 1

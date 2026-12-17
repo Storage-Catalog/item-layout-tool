@@ -1,0 +1,50 @@
+{"input":"{text:'single quoted',bold:TRUE}","expected":{"text":"single quoted","bold":true}}
+{"input":"{text:hello; italic=false}","expected":{"text":"hello","italic":false}}
+{"input":"{text=>\"arrow\"}","expected":{"text":"arrow"}}
+{"input":"/* before */ {\"text\":\"ok\"} // after","error":true}
+{"input":"# before\n{\"text\":\"ok\"}","expected":{"text":"ok"}}
+{"input":")]}'\n{\"text\":\"ok\"}","expected":{"text":"ok"}}
+{"input":"","expected":null}
+{"input":"  ","expected":null}
+{"input":"\ufeff{\"text\":\"BOM\"}","expected":{"text":"BOM"}}
+{"input":"[1,,3,]","expected":[1,null,3,null]}
+{"input":"[;]","expected":[null,null]}
+{"input":"[,]","expected":[null,null]}
+{"input":"[1;2;]","expected":[1,2,null]}
+{"input":"[false,TRUE,Null]","expected":[false,true,null]}
+{"input":"{text:'a\\'b'}","expected":{"text":"a'b"}}
+{"input":"{'\\ud800':'\\udc00'}","expected":{"\ud800":"\udc00"}}
+{"input":"'raw\nline'","expected":"raw\nline"}
+{"input":"'escaped\\\nline'","expected":"escaped\nline"}
+{"input":"'\\q'","error":true}
+{"input":"{text:null}","expected":{"text":null}}
+{"input":"{\"text\":\"first\", text:\"second\"}","expected":{"text":"second"}}
+{"input":"hello","expected":"hello"}
+{"input":"1.2300E+09","expected":1.2300E+09}
+{"input":"01","expected":"01"}
+{"input":"+1","expected":"+1"}
+{"input":"1.","expected":"1."}
+{"input":"NaN","expected":"NaN"}
+{"input":"Infinity","expected":"Infinity"}
+{"input":"{a:1,}","error":true}
+{"input":"{a:1;b:2}","expected":{"a":1,"b":2}}
+{"input":"[1]2","error":true}
+{"input":"{","error":true}
+{"input":"/*broken","error":true}
+{"input":"[","error":true}
+{"input":"\"unterminated","error":true}
+{"input":"{a=1}","expected":{"a":1}}
+{"input":"{a:/*inside*/[1;\"two\"]}","expected":{"a":[1,"two"]}}
+{"input":"{a:b//rest\n}","expected":{"a":"b"}}
+{"input":"\"\\uD83D\\uDE00\"","expected":"\ud83d\ude00"}
+{"input":"{a:'\\u0000'}","expected":{"a":"\u0000"}}
+{"input":"\f{\"text\":\"ok\"}","error":true}
+{"input":"{a:'back\\\\slash'}","expected":{"a":"back\\slash"}}
+{"input":"{a:1} /* broken","error":true}
+{"input":"{a:1} # end","error":true}
+{"input":"null","expected":null}
+{"input":"[{};[]]","expected":[{},[]]}
+{"input":"tru","expected":"tru"}
+{"input":"{a:0e2}","expected":{"a":0e2}}
+{"input":"{a:1e-9999}","expected":{"a":1e-9999}}
+{"input":"{a:1e9999}","expected":{"a":1e9999}}

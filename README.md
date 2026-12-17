@@ -36,3 +36,23 @@ items are kept when a current catalog lists them (so the same items are left out
 versions), creative tabs are taken from the current catalogs, and icons are rendered from that
 version's own assets. 1.12.2 items use their 1.13 (flattened) ids and 1.13.2 art. Fetch 1.21.4 or
 newer before fetching an older version.
+
+When you fetch a new release, add its data version to `app/planner/lib/dataVersions.ts` so schematic export can
+target it. The fetch prints a warning with the value to add when the release is missing.
+
+### Schematic export
+
+Litematic export uses the schematic library in `schematic-rs/`: `nbt` and `schematic-io` (NBT, the schematic
+formats and the data-version converter), plus `schematic-wasm`, which compiles them into one standalone WASM
+module with no JS glue. The export is written in the newest data version the library knows, then converted to the
+Minecraft version picked in the Export menu, which defaults to the Item Library's version. Converting to an older
+version can lose or approximate some data; the planner lists what was affected after the download.
+
+The built module is committed at `public/schematic-io/schematic_io.wasm`, so the site builds without Rust. Rebuild it
+after changing the library (needs `rustup target add wasm32-unknown-unknown`; uses `wasm-opt` when it is installed):
+
+```sh
+npm run build:schematic
+```
+
+`app/generated/worldMapFacts.json` is a generated table the library reads at compile time.

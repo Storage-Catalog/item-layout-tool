@@ -1,0 +1,12 @@
+[package]
+name = "schematic-wasm"
+version = "0.1.0"
+edition = "2024"
+description = "The planner's schematic export: schematic-io compiled to a standalone WASM module with a plain C ABI"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+schematic-io = { path = "../schematic-io" }
+nbt = { path = "../nbt" }

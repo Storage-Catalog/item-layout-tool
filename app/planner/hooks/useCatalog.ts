@@ -23,8 +23,6 @@ function parseMaxStackSize(rawMaxStackSize: unknown): number {
   return 64;
 }
 
-const GAME_VERSION_STORAGE_KEY = "item-layout-tool:game-version";
-
 async function fetchJsonFromCandidates(urlPath: string, description: string): Promise<unknown> {
   for (const url of new Set([withBasePath(urlPath), urlPath])) {
     const attempt = await fetch(url);
@@ -33,22 +31,6 @@ async function fetchJsonFromCandidates(urlPath: string, description: string): Pr
     }
   }
   throw new Error(`Failed to load ${description} from known paths`);
-}
-
-function readStoredGameVersion(): string | null {
-  try {
-    return window.localStorage.getItem(GAME_VERSION_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function storeGameVersion(gameVersion: string): void {
-  try {
-    window.localStorage.setItem(GAME_VERSION_STORAGE_KEY, gameVersion);
-  } catch {
-    // Storage can be unavailable (private mode); the choice then lasts only for this visit.
-  }
 }
 
 async function loadAvailableGameVersions(): Promise<string[]> {
@@ -89,11 +71,9 @@ export function useCatalog(): {
         if (cancelled) {
           return;
         }
-        const storedVersion = readStoredGameVersion();
+        // Always start on the latest version (versions.json lists newest first); a choice lasts for the visit.
         setAvailableGameVersions(versions);
-        setSelectedGameVersion(
-          storedVersion && versions.includes(storedVersion) ? storedVersion : versions[0],
-        );
+        setSelectedGameVersion(versions[0]);
       })
       .catch((error: unknown) => {
         if (!cancelled) {
@@ -169,7 +149,6 @@ export function useCatalog(): {
   }, [selectedGameVersion]);
 
   const selectGameVersion = useCallback((gameVersion: string) => {
-    storeGameVersion(gameVersion);
     setSelectedGameVersion(gameVersion);
   }, []);
 

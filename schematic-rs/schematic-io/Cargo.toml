@@ -1,0 +1,11 @@
+[package]
+name = "schematic-io"
+version = "0.1.0"
+edition = "2024"
+description = "Minecraft schematic IO for the simulator: NBT, the container formats and the data-version converter"
+
+[dependencies]
+nbt = { path = "../nbt" }
+# Inflate/deflate: the one piece kept external — a correct, fast DEFLATE is a project of its own (window/Huffman
+# edge cases, hostile streams); the gzip/zlib framing and CRC around it are ours (`compress.rs`).
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }

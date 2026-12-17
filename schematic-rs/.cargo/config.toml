@@ -1,0 +1,9 @@
+# The WASM target's feature set. rustc 1.98's wasm32-unknown-unknown already enables bulk-memory, multivalue,
+# mutable-globals, nontrapping-fptoint, reference-types and sign-ext by default; this adds the rest of what every
+# current browser ships (Chrome, Firefox and Safari 18.2+): 128-bit SIMD, tail calls and extended constant
+# expressions. Left out on purpose: relaxed-simd (not in Safari, and its results are implementation-defined,
+# which a deterministic simulator cannot have), atomics (needs nightly build-std; see RUST_WASM_SIMULATOR_PROGRESS),
+# exception-handling (the build aborts on panic), wide-arithmetic, gc, multimemory (not shipped everywhere / unused).
+# Host builds (`cargo test`) are untouched: these flags apply to the wasm32 target only.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128,+tail-call,+extended-const"]
