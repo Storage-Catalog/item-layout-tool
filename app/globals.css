@@ -35,3 +35,37 @@ body {
     color: #e4ecf7;
   }
 }
+
+@theme {
+  --animate-planner-dialog-in: planner-dialog-in 160ms cubic-bezier(0.2, 0.8, 0.3, 1);
+  --animate-planner-backdrop-in: planner-backdrop-in 160ms ease-out;
+  --animate-planner-toast-in: planner-toast-in 220ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+@keyframes planner-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
+@keyframes planner-backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes planner-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-planner-dialog-in,
+  .animate-planner-backdrop-in,
+  .animate-planner-toast-in {
+    animation: none;
+  }
+}

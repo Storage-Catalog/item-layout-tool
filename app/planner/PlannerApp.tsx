@@ -2,7 +2,9 @@
 
 import Image from "next/image";
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ConversionLossDialog } from "./components/ConversionLossDialog";
 import { ItemLibraryPanel } from "./components/ItemLibraryPanel";
+import { PlannerNotices, usePlannerNotices } from "./components/PlannerNotices";
 import { LayoutViewport } from "./components/LayoutViewport";
 import {
   type PlannerSaveFile,
@@ -139,19 +141,25 @@ function isSupportedFilterExportChoice(value: FilterExportType): value is Filter
   return value === "ssi_ss2" || value === "ss3" || value === "box_sorters";
 }
 
-/** What converting the export down to an older version could not carry over, for the user. */
-function describeConversionLosses(gameVersion: string, losses: ConversionLoss[]): string {
-  const details = Array.from(new Set(losses.map((loss) => loss.detail)));
-  const shown = details.slice(0, 8).map((detail) => `• ${detail}`);
-  if (details.length > shown.length) {
-    shown.push(`…and ${details.length - shown.length} more.`);
-  }
-  return [
-    `Exported for Minecraft ${gameVersion}, but ${losses.length} thing${losses.length === 1 ? "" : "s"} could not be converted exactly:`,
-    "",
-    ...shown,
-  ].join("\n");
+/** Save `bytes` as a download named `fileName`. */
+function downloadBytes(bytes: Uint8Array, fileName: string): void {
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const downloadUrl = URL.createObjectURL(new Blob([buffer], { type: "application/octet-stream" }));
+  const anchor = document.createElement("a");
+  anchor.href = downloadUrl;
+  anchor.download = fileName;
+  anchor.click();
+  URL.revokeObjectURL(downloadUrl);
 }
+
+/** An export whose conversion lost or approximated something, held until the user decides. */
+type PendingLossyExport = {
+  bytes: Uint8Array;
+  fileName: string;
+  gameVersion: string;
+  exportLabel: string;
+  losses: ConversionLoss[];
+};
 
 export function PlannerApp() {
   const {
@@ -239,6 +247,8 @@ export function PlannerApp() {
   const [isAutosaveRestoreResolved, setIsAutosaveRestoreResolved] = useState(false);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
   const [isExportingLayout, setIsExportingLayout] = useState(false);
+  const [pendingLossyExport, setPendingLossyExport] = useState<PendingLossyExport | null>(null);
+  const { notices, notify, dismiss: dismissNotice } = usePlannerNotices();
   // The Minecraft version schematics are exported for: the catalog's version until the user picks another one for
   // that catalog version (picking a different catalog version resets it).
   const [exportVersionChoice, setExportVersionChoice] = useState<{
@@ -683,14 +693,22 @@ export function PlannerApp() {
     try {
       const parsed = parsePlannerSnapshot(JSON.parse(await file.text()) as unknown);
       if (!parsed) {
-        window.alert("Could not open file. Expected a planner save JSON file.");
+        notify({
+          tone: "error",
+          title: "Couldn't open that file",
+          message: `${file.name} is not a planner save file.`,
+        });
         return;
       }
       applySnapshot(parsed);
     } catch {
-      window.alert("Could not open file. The selected file is not valid JSON.");
+      notify({
+        tone: "error",
+        title: "Couldn't open that file",
+        message: `${file.name} is not valid JSON. Planner saves are .json files.`,
+      });
     }
-  }, [applySnapshot]);
+  }, [applySnapshot, notify]);
 
   async function handleOpenFileChange(event: ChangeEvent<HTMLInputElement>): Promise<void> {
     const file = event.target.files?.[0];
@@ -723,7 +741,11 @@ export function PlannerApp() {
       event.stopPropagation();
       const file = getPlannerJsonFile(dataTransfer.files);
       if (!file) {
-        window.alert("Could not open file. Expected a planner save JSON file.");
+        notify({
+          tone: "error",
+          title: "Couldn't open that file",
+          message: "Drop a planner save (.json) file to open it.",
+        });
         return;
       }
 
@@ -736,7 +758,7 @@ export function PlannerApp() {
       window.removeEventListener("dragover", handleWindowDragOver);
       window.removeEventListener("drop", handleWindowDrop);
     };
-  }, [openPlannerFile]);
+  }, [openPlannerFile, notify]);
 
   function handleSaveClick(): void {
     const saveFile: PlannerSaveFile = {
@@ -764,14 +786,22 @@ export function PlannerApp() {
     setIsExportMenuOpen(false);
 
     if (Object.keys(activeSlotAssignments).length === 0) {
-      window.alert("Cannot export an empty layout. Assign at least one item first.");
+      notify({
+        tone: "info",
+        title: "Nothing to export yet",
+        message: "Assign at least one item to the layout, then export again.",
+      });
       return;
     }
 
     const targetGameVersion = exportGameVersion;
     const targetDataVersion = targetGameVersion ? dataVersionForGameVersion(targetGameVersion) : null;
     if (!targetGameVersion || targetDataVersion === null) {
-      window.alert(`Schematic export does not support Minecraft ${targetGameVersion ?? "(none selected)"}.`);
+      notify({
+        tone: "error",
+        title: `Can't export for Minecraft ${targetGameVersion ?? "(no version)"}`,
+        message: "Schematic export does not know this version. Pick another one in the Export menu.",
+      });
       return;
     }
 
@@ -798,33 +828,41 @@ export function PlannerApp() {
         labelNames.layoutName.trim().length > 0 ? labelNames.layoutName : "Untitled Layout";
       const layoutFileName = toFilenameSegment(resolvedLayoutName);
       const viewFileName = layoutViewMode === "flat" ? "flat" : "storage";
-      const exportTypeFileName = exported.option.fileSuffix;
-      const exportBuffer = exported.bytes.buffer.slice(
-        exported.bytes.byteOffset,
-        exported.bytes.byteOffset + exported.bytes.byteLength,
-      ) as ArrayBuffer;
-      const blob = new Blob([exportBuffer], {
-        type: "application/octet-stream",
-      });
-      const downloadUrl = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = downloadUrl;
-      anchor.download = `${layoutFileName}-${viewFileName}-${exportTypeFileName}-${toFilenameSegment(targetGameVersion)}-${now}.litematic`;
-      anchor.click();
-      URL.revokeObjectURL(downloadUrl);
-      if (exported.losses.length > 0) {
-        window.alert(describeConversionLosses(targetGameVersion, exported.losses));
-      }
+      const fileName = `${layoutFileName}-${viewFileName}-${exported.option.fileSuffix}-${toFilenameSegment(targetGameVersion)}-${now}.litematic`;
+
       if (mode === FILTER_EXPORT_MODE) {
         setIsFilterExportDialogOpen(false);
       }
+      if (exported.losses.length > 0) {
+        // Ask first: the user may rather export for a version that keeps everything.
+        setPendingLossyExport({
+          bytes: exported.bytes,
+          fileName,
+          gameVersion: targetGameVersion,
+          exportLabel: exported.option.label,
+          losses: exported.losses,
+        });
+        return;
+      }
+      downloadBytes(exported.bytes, fileName);
     } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : "Could not export litematic file.";
-      window.alert(message);
+      notify({
+        tone: "error",
+        title: "Export failed",
+        message: error instanceof Error ? error.message : "The litematic file could not be written.",
+      });
     } finally {
       setIsExportingLayout(false);
     }
+  }
+
+  const cancelLossyExport = useCallback(() => setPendingLossyExport(null), []);
+
+  function confirmLossyExport(): void {
+    if (pendingLossyExport) {
+      downloadBytes(pendingLossyExport.bytes, pendingLossyExport.fileName);
+    }
+    setPendingLossyExport(null);
   }
 
   function handleExportMenuOptionClick(mode: LayoutExportMode): void {
@@ -911,7 +949,11 @@ export function PlannerApp() {
     setIsExportMenuOpen(false);
 
     if (catalogItems.length === 0) {
-      window.alert("Cannot export CSV before the item catalog has loaded.");
+      notify({
+        tone: "info",
+        title: "The item catalog is still loading",
+        message: "Export the CSV again in a moment.",
+      });
       return;
     }
 
@@ -1583,6 +1625,18 @@ export function PlannerApp() {
           </div>
         </div>
       ) : null}
+
+      {pendingLossyExport ? (
+        <ConversionLossDialog
+          gameVersion={pendingLossyExport.gameVersion}
+          exportLabel={pendingLossyExport.exportLabel}
+          losses={pendingLossyExport.losses}
+          onCancel={cancelLossyExport}
+          onDownload={confirmLossyExport}
+        />
+      ) : null}
+
+      <PlannerNotices notices={notices} onDismiss={dismissNotice} />
 
       {pendingLayoutChange ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-[rgba(27,22,16,0.42)] px-4">
