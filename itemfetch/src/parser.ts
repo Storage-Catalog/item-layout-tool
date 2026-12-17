@@ -1222,6 +1222,14 @@ function extractPropertiesExpressionFromRegistration(
     return `new Item.Properties().spawnEgg(${entityArg})`;
   }
 
+  // 26.4+ helpers that build the properties internally, e.g.
+  //   registerBoat(id, type) -> new Item.Properties().cookingFuel(...).stacksTo(1)...
+  //   registerMinecart(id, type, p -> p.rarity(Rarity.EPIC)) -> extra.apply(new Item.Properties().stacksTo(1)...)
+  if (registrationName === "registerBoat" || registrationName === "registerMinecart") {
+    const extraProperties = args[2]?.trim() ?? "";
+    return `new Item.Properties().stacksTo(1)${extraProperties ? ` ${extraProperties}` : ""}`;
+  }
+
   return null;
 }
 
@@ -1342,6 +1350,8 @@ export function parseItems(
           "Items.registerBlock",
           "Items.registerItem",
           "Items.registerSpawnEgg",
+          "Items.registerBoat",
+          "Items.registerMinecart",
         ])
       : parseTopLevelCall(field.initializer);
     const expandedFieldNames = expandCollectionFieldNames(field, collectionExpansions);
@@ -1380,6 +1390,8 @@ export function parseItems(
         ) {
           itemFactory = outerCall.args[1].trim();
         }
+      } else if (registrationName === "registerBoat" || registrationName === "registerMinecart") {
+        registration = "item";
       } else if (registrationName === "registerSpawnEgg") {
         registration = "spawn_egg";
         spawnEggEntityArg = outerCall.args[0] ?? null;
